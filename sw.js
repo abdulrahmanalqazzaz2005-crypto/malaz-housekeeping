@@ -1,4 +1,4 @@
-const CACHE_NAME = 'malaz-firebase-v6';
+const CACHE_NAME = 'malaz-firebase-v7';
 const ASSETS = [
   './',
   './index.html',

@@ -28,7 +28,25 @@
   var NOTIF_SOUND_KEY = 'malaz_notif_sound_v1';
   var BASE = 'https://www.gstatic.com/firebasejs/10.14.1/';
   var COL = (window.MALAZ_FIRESTORE_COLLECTION || 'malaz_housekeeping').trim() || 'malaz_housekeeping';
-  var CLIENT_ID = 'fb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  var DEVICE_ID_KEY = 'malaz_device_id_v1';
+  var CLIENT_ID = (function () {
+    try {
+      if (window.MalazNative && window.MalazNative.getDeviceId) {
+        var nid = String(window.MalazNative.getDeviceId() || '').trim();
+        if (nid) {
+          Storage.prototype.setItem.call(window.localStorage, DEVICE_ID_KEY, nid);
+          return nid;
+        }
+      }
+      var saved = Storage.prototype.getItem.call(window.localStorage, DEVICE_ID_KEY);
+      if (saved && saved.trim()) return saved.trim();
+      var fresh = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+      Storage.prototype.setItem.call(window.localStorage, DEVICE_ID_KEY, fresh);
+      return fresh;
+    } catch (e) {
+      return 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+    }
+  })();
 
   var ls = window.localStorage;
   var rawSet = Storage.prototype.setItem;
@@ -1366,10 +1384,17 @@
         cid: CLIENT_ID,
         ts: Date.now(),
       };
+      // Immediately record this timestamp on the sender device so its own background poller never notifies itself
+      if (entry.ts > lastAlertedNotifTs) lastAlertedNotifTs = entry.ts;
+      if (window.MalazNative && window.MalazNative.setLastNotifTs) {
+        try { window.MalazNative.setLastNotifTs(entry.ts); } catch (e) {}
+      }
       var merged = [entry].concat(existing.filter(function (x) { return x && x.id !== entry.id; })).slice(0, 50);
       await tmo(fs.setDoc(ref, { items: merged, t: fs.serverTimestamp() }), 8000);
       notifItems = merged;
-      if (entry.ts > lastAlertedNotifTs) lastAlertedNotifTs = entry.ts;
+      if (window.MalazNative && window.MalazNative.setLastNotifTs) {
+        try { window.MalazNative.setLastNotifTs(entry.ts); } catch (e) {}
+      }
       renderNotifBadge();
       renderNotifList();
     } catch (e) {
@@ -1511,18 +1536,21 @@
     var el = document.getElementById('notifList');
     if (!el) return;
     var seen = getSeenNotifTs();
-    if (!notifItems.length) {
-      el.innerHTML = '<div class="empty">لا توجد إشعارات بعد.<br>أي إضافة أو تعديل من أي جهاز هيظهر هنا فوراً.</div>';
+    var otherItems = notifItems.filter(function (n) {
+      return n && n.cid !== CLIENT_ID;
+    });
+    if (!otherItems.length) {
+      el.innerHTML = '<div class="empty">لا توجد إشعارات من أجهزة أخرى بعد.<br>أي إضافة أو تعديل من جهاز تاني هيوصلك كإشعار على الموبايل وهنا فوراً.</div>';
       return;
     }
-    el.innerHTML = notifItems.map(function (n) {
-      var unread = n.cid !== CLIENT_ID && Number(n.ts || 0) > seen;
+    el.innerHTML = otherItems.map(function (n) {
+      var unread = Number(n.ts || 0) > seen;
       var byLabel = n.by ? esc(n.by.split('@')[0]) : '';
       return '<div class="ni' + (unread ? ' unread' : '') + '" onclick="window.malazOpenNotifItem(\'' + esc(n.hash || '#rs') + '\')">' +
         '<b>' + esc(n.title || 'تحديث جديد') + '</b>' +
         (n.body ? '<div class="ni-body">' + esc(n.body) + '</div>' : '') +
         '<div class="ni-meta"><span>' + fmtDateTime(n.ts) + '</span>' +
-        (byLabel ? '<span class="ni-by">' + byLabel + (n.cid === CLIENT_ID ? ' (أنت)' : '') + '</span>' : '') +
+        (byLabel ? '<span class="ni-by">' + byLabel + '</span>' : '') +
         '</div></div>';
     }).join('');
   }
