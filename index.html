@@ -240,15 +240,16 @@ document.addEventListener('touchend',end,{passive:true});document.addEventListen
 </script>
 <header>
   <button class="menu-btn" onclick="openMenu()" aria-label="القائمة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <div class="brand"><h1 dir="ltr" class="wmslot" data-h="34" aria-label="malaz cleaning"></h1><small>حجوزات البروكر</small></div>
+  <div class="brand"><h1 dir="ltr" class="wmslot" data-h="34" aria-label="malaz cleaning"></h1><small>حجوزات العملاء</small></div>
   <button type="button" class="sync-pill local" id="syncPill" onclick="window.malazSyncClick&&window.malazSyncClick()" aria-label="حالة المزامنة"><span class="dot"></span><span class="txt">إعداد Firebase</span></button>
 </header>
+<div id="ptrBox" aria-hidden="true"><div class="ptr-pill" id="ptrPill"><span class="ptr-ico" id="ptrIco"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></span><span id="ptrTxt">اسحب للتحديث</span></div></div>
 <script>document.addEventListener('contextmenu',function(e){var t=e.target;if(t&&t.closest&&t.closest('img,svg.wm,.wmslot,.dbrand,.sp-img,#splash,.brand'))e.preventDefault()},true);
 document.addEventListener('DOMContentLoaded',function(){var src=document.querySelector('#splash .sp-img img');window.WM_SRC=src?src.src:'';if(src)document.querySelectorAll('.brandimg').forEach(function(i){i.src=src.src});var lt=document.querySelector('#splash .sp-logo');if(lt){window.LOGO_SRC=lt.src;document.querySelectorAll('.lotusimg').forEach(function(i){i.src=lt.src})}});</script>
 <div class="ov" id="ov" onclick="closeMenu()"></div>
 <nav class="drawer" id="drawer">
   <div class="dh"><div class="dbrand"><img class="lotusimg" alt="" style="height:38px"><span class="wmslot" data-h="27" aria-label="malaz cleaning"></span></div><button onclick="closeMenu()" aria-label="إغلاق">✕</button></div>
-  <button class="mi" id="mi-rs" onclick="goMenu('rs')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M8 15l2.5 2.5L16 13"/></svg><span>الحجوزات</span></button>
+  <button class="mi act" id="mi-rs" onclick="goMenu('rs')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M8 15l2.5 2.5L16 13"/></svg><span>الحجوزات</span></button>
   <button class="mi" id="mi-h" onclick="goMenu('b')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg><span>بروكرات</span></button>
   <button class="mi" id="mi-w" onclick="goMenu('w')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.6"/><path d="M17 14.2c2.7.2 4.5 2.2 4.5 5.3"/></svg><span>العمال</span></button>
   <button class="mi" id="mi-cl" onclick="goMenu('cl')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="11" r="2.4"/><path d="M5.5 17c.4-2 1.9-3 3.5-3s3.1 1 3.5 3M15 9h3M15 12.5h3"/></svg><span>العملاء</span></button>
@@ -260,7 +261,7 @@ document.addEventListener('DOMContentLoaded',function(){var src=document.querySe
 <div class="wrap">
 
 <!-- الصفحة الرئيسية -->
-<div id="home">
+<div id="home" class="hide">
   <div class="card">
     <h2>إضافة بروكر</h2>
     <div class="row">
@@ -354,7 +355,7 @@ document.addEventListener('DOMContentLoaded',function(){var src=document.querySe
 </div>
 
 <!-- صفحة الحجوزات (حجوزات العملاء) -->
-<div id="rspage" class="hide">
+<div id="rspage">
   <div class="card dp">
     <div class="r1">
       <button class="dpb" onclick="rsShift(-1)" aria-label="اليوم السابق"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -1421,9 +1422,14 @@ function rsDel(id){
 }
 
 /* ريفرش: يرجع لنفس الصفحة اللي كنت شغال عليها */
-(function(){try{if(location.hash)return;const v=sessionStorage.getItem('malaz_view');if(!v)return;const p=v.split('|'),h=p[0],id=p[1];
+(function(){try{
+  if(location.hash)return;
+  const nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];
+  const isReload=nav&&nav.type==='reload';
+  if(!isReload){sessionStorage.removeItem('malaz_view');return}
+  const v=sessionStorage.getItem('malaz_view');if(!v)return;const p=v.split('|'),h=p[0],id=p[1];
   const map={'#f':'#c','#rsf':'#rs','#ntf':'#nt'};let t=map[h]||h;
-  if(t==='#c'){if(id&&db.clients.some(c=>c.id===id)){cur=id}else{t='#b'}}
+  if(t==='#c'){if(id&&db.clients.some(c=>c.id===id)){cur=id}else{t='#rs'}}
   if(t)location.hash=t.slice(1)}catch(e){}})();
 /* ===== تحديث فوري للواجهة عند وصول تعديلات من جهاز آخر ===== */
 window.__malazReloadKey=function(k){

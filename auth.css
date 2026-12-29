@@ -497,3 +497,62 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* Pull-to-Refresh Indicator */
+html, body {
+  overscroll-behavior-y: contain;
+}
+#ptrBox {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  transform: translateY(-64px);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+#ptrBox.anim {
+  transition: transform 0.28s cubic-bezier(.23, 1, .32, 1), opacity 0.22s ease;
+}
+.ptr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 100px;
+  background: #fff;
+  border: 1.5px solid rgba(201, 160, 80, 0.5);
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.28);
+  color: #8a6a1f;
+  font-family: Tajawal, Tahoma, sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.ptr-ico {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.ptr-ico svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+#ptrBox.ready .ptr-pill {
+  background: linear-gradient(135deg, #fffbf0, #fef3d0);
+  border-color: #c9a050;
+}
+#ptrBox.loading .ptr-ico svg {
+  animation: mzPtrSpin 0.75s linear infinite;
+}
+@keyframes mzPtrSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

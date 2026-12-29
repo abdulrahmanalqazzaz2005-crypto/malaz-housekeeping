@@ -291,7 +291,7 @@
   };
 
   // Bridge for embedded iframes (Clients & Workers)
-  var IFR = '(function(){var o=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){o.call(this,k,v);try{if(this===window.localStorage&&parent.__fbPush)parent.__fbPush(k)}catch(e){}}})();';
+  var IFR = '(function(){var o=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){o.call(this,k,v);try{if(this===window.localStorage&&parent.__fbPush)parent.__fbPush(k)}catch(e){}};document.addEventListener("touchstart",function(e){try{if(e.touches.length===1&&parent.__malazPtr)parent.__malazPtr.start(e.touches[0].clientX,e.touches[0].clientY)}catch(x){}},{passive:true});document.addEventListener("touchmove",function(e){try{if(e.touches.length===1&&parent.__malazPtr)parent.__malazPtr.move(e.touches[0].clientX,e.touches[0].clientY)}catch(x){}},{passive:true});document.addEventListener("touchend",function(){try{if(parent.__malazPtr)parent.__malazPtr.end()}catch(x){}},{passive:true});document.addEventListener("touchcancel",function(){try{if(parent.__malazPtr)parent.__malazPtr.end()}catch(x){}},{passive:true});})();';
   var IFX = "<style>*,*::before,*::after{-webkit-tap-highlight-color:rgba(0,0,0,0)!important;-webkit-touch-callout:none!important}\nhtml,body{-webkit-tap-highlight-color:rgba(0,0,0,0)!important}\n*:not(input):not(textarea):not(select):not(.phone):not(.phone *):not(.num):not(.num *){-webkit-user-select:none!important;user-select:none!important}\n*::selection{background:transparent!important;color:inherit!important}\n.phone::selection,.num::selection,.phone *::selection,.num *::selection,input::selection,textarea::selection{background:rgba(201,160,80,.35)!important}\nbutton,a,[onclick],[role=button],label{outline:none!important;-webkit-tap-highlight-color:rgba(0,0,0,0)!important;touch-action:manipulation}\nbutton,.btn,.tab,.dpb,.tpb{animation:none!important}\n</style><script>(function(){\nvar KEEP='.phone,.num,input,textarea,[contenteditable=true]';\nfunction inKeep(n){if(n&&n.nodeType===3)n=n.parentNode;return !!(n&&n.closest&&n.closest(KEEP))}\nfunction collapseInputs(ex){var l=document.querySelectorAll('input,textarea');for(var i=0;i<l.length;i++){var x=l[i];if(x===ex)continue;try{if(x.selectionStart!==x.selectionEnd)x.setSelectionRange(x.selectionEnd,x.selectionEnd)}catch(e){}}\nvar a=document.activeElement;if(a&&a!==ex&&a.readOnly){try{a.blur()}catch(e){}}}\nfunction clearAll(t){var s=window.getSelection&&window.getSelection();if(s&&s.rangeCount&&!inKeep(t))s.removeAllRanges();collapseInputs(t&&t.closest?t.closest('input,textarea'):null)}\nfunction clr(e){var t=e.target;if(t&&t.nodeType===3)t=t.parentNode;if(t&&t.closest&&t.closest('.phone,.num,input,textarea'))return;clearAll(t);setTimeout(function(){clearAll(t)},0);setTimeout(function(){clearAll(t)},120)}\n['touchstart','touchend','pointerdown','mousedown','click'].forEach(function(n){document.addEventListener(n,clr,{capture:true,passive:true})});\ndocument.addEventListener('selectionchange',function(){var s=window.getSelection();if(!s||!s.rangeCount||s.isCollapsed)return;if(!inKeep(s.anchorNode)||!inKeep(s.focusNode))s.removeAllRanges()});\n['contextmenu','selectstart','dragstart'].forEach(function(n){document.addEventListener(n,function(e){if(!inKeep(e.target))e.preventDefault()},true)});\n})();<\/script>";
   window.fbInj = function (h) {
     var i = h.indexOf('<head>');
@@ -957,10 +957,167 @@
     }
   }
 
+  // ===== Pull-to-Refresh (سحب الشاشة من فوق لتحت للتحديث والمزامنة) =====
+  var ptrInitialized = false;
+  function initPullToRefresh() {
+    if (ptrInitialized) return;
+    ptrInitialized = true;
+    var box = document.getElementById('ptrBox');
+    var ico = document.getElementById('ptrIco');
+    var txt = document.getElementById('ptrTxt');
+    if (!box || !ico || !txt) return;
+
+    var THRESHOLD = 68;
+    var MAX_PULL = 140;
+    var HOLD_Y = 72;
+    var startY = 0;
+    var startX = 0;
+    var pullDist = 0;
+    var tracking = false;
+    var locked = null; // null | 'ptr' | 'no'
+    var refreshing = false;
+
+    function isBlocked(target) {
+      var authOv = document.getElementById('authOverlay');
+      if (authOv && !authOv.classList.contains('hide')) return true;
+      var drawer = document.getElementById('drawer');
+      if (drawer && drawer.classList.contains('on')) return true;
+      var cal = document.getElementById('calbox');
+      if (cal && cal.classList.contains('on')) return true;
+      if (document.querySelector('dialog[open]')) return true;
+      if (target && target.closest && target.closest('.drawer,.ov,.calbox,dialog,#authOverlay,input,textarea,select')) {
+        return true;
+      }
+      return false;
+    }
+
+    function scrollTopNow() {
+      return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+    }
+
+    function setVisual(y, anim, opacityDist) {
+      box.classList.toggle('anim', Boolean(anim));
+      box.style.transform = 'translateY(' + Math.round(y) + 'px)';
+      var op = opacityDist !== undefined ? opacityDist : (y > -50 ? 1 : 0);
+      box.style.opacity = String(op);
+    }
+
+    function updatePull(dist) {
+      var readyPull = dist >= THRESHOLD;
+      var ty = -64 + Math.min(160, (dist / THRESHOLD) * 136);
+      setVisual(ty, false, dist > 6 ? Math.min(1, dist / 34) : 0);
+      box.classList.toggle('ready', readyPull);
+      txt.textContent = readyPull ? 'اترك للتحديث' : 'اسحب للتحديث';
+      ico.style.transform = 'rotate(' + Math.round(Math.min(180, (dist / THRESHOLD) * 180)) + 'deg)';
+    }
+
+    function resetBox() {
+      box.classList.remove('ready', 'loading');
+      ico.style.transform = '';
+      setVisual(-64, true, 0);
+    }
+
+    function finishRefresh() {
+      var startedAt = Date.now();
+      refreshing = true;
+      box.classList.remove('ready');
+      box.classList.add('loading');
+      txt.textContent = 'جاري التحديث…';
+      ico.style.transform = '';
+      setVisual(HOLD_Y, true, 1);
+
+      Promise.resolve()
+        .then(function () { return window.malazSyncClick ? window.malazSyncClick() : null; })
+        .catch(function () {})
+        .finally(function () {
+          var wait = Math.max(0, 500 - (Date.now() - startedAt));
+          setTimeout(function () {
+            refreshing = false;
+            resetBox();
+          }, wait);
+        });
+    }
+
+    function handleStart(clientX, clientY, target) {
+      if (refreshing || !ready) return;
+      if (scrollTopNow() > 2 || isBlocked(target)) {
+        tracking = false;
+        return;
+      }
+      startX = clientX;
+      startY = clientY;
+      pullDist = 0;
+      locked = null;
+      tracking = true;
+      box.classList.remove('anim');
+    }
+
+    function handleMove(clientX, clientY, preventFn) {
+      if (!tracking || refreshing) return;
+      var dx = clientX - startX;
+      var dy = clientY - startY;
+      if (locked === null) {
+        if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+        if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.15 && scrollTopNow() <= 2) {
+          locked = 'ptr';
+        } else {
+          locked = 'no';
+          tracking = false;
+          return;
+        }
+      }
+      if (locked !== 'ptr') return;
+      if (dy <= 0) {
+        pullDist = 0;
+        updatePull(0);
+        return;
+      }
+      if (preventFn) preventFn();
+      // Gentle rubber-band resistance
+      pullDist = Math.min(MAX_PULL, dy * 0.55);
+      updatePull(pullDist);
+    }
+
+    function handleEnd() {
+      if (!tracking) return;
+      var shouldRefresh = locked === 'ptr' && pullDist >= THRESHOLD;
+      tracking = false;
+      locked = null;
+      if (shouldRefresh) {
+        finishRefresh();
+      } else {
+        resetBox();
+      }
+    }
+
+    document.addEventListener('touchstart', function (e) {
+      if (!e.touches || e.touches.length !== 1) return;
+      handleStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
+    }, { passive: true });
+
+    document.addEventListener('touchmove', function (e) {
+      if (!tracking || !e.touches || e.touches.length !== 1) return;
+      handleMove(e.touches[0].clientX, e.touches[0].clientY, function () {
+        if (e.cancelable) e.preventDefault();
+      });
+    }, { passive: false });
+
+    document.addEventListener('touchend', handleEnd, { passive: true });
+    document.addEventListener('touchcancel', handleEnd, { passive: true });
+
+    // Expose hook so embedded Workers & Clients iframes trigger the exact same PTR
+    window.__malazPtr = {
+      start: function (x, y) { handleStart(x, y, null); },
+      move: function (x, y) { handleMove(x, y, null); },
+      end: handleEnd,
+    };
+  }
+
   function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
     }
+    initPullToRefresh();
     activeConfig = resolveConfig();
     if (!activeConfig) {
       setBadge('local');
