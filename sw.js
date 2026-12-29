@@ -1,4 +1,4 @@
-const CACHE_NAME = 'malaz-firebase-v4';
+const CACHE_NAME = 'malaz-firebase-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -42,5 +42,24 @@ self.addEventListener('fetch', event => {
         return res;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetHash = (event.notification.data && event.notification.data.hash) || '#rs';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({ type: 'malaz-open-hash', hash: targetHash });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('./' + targetHash);
+      }
+    })
   );
 });

@@ -241,9 +241,30 @@ document.addEventListener('touchend',end,{passive:true});document.addEventListen
 <header>
   <button class="menu-btn" onclick="openMenu()" aria-label="القائمة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <div class="brand"><h1 dir="ltr" class="wmslot" data-h="34" aria-label="malaz cleaning"></h1><small>حجوزات العملاء</small></div>
+  <button type="button" class="notif-btn" id="notifBtn" onclick="window.malazOpenNotifPanel&&window.malazOpenNotifPanel()" aria-label="الإشعارات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span class="notif-badge hide" id="notifBadge">0</span></button>
   <button type="button" class="sync-pill local" id="syncPill" onclick="window.malazSyncClick&&window.malazSyncClick()" aria-label="حالة المزامنة"><span class="dot"></span><span class="txt">إعداد Firebase</span></button>
 </header>
 <div id="ptrBox" aria-hidden="true"><div class="ptr-pill" id="ptrPill"><span class="ptr-ico" id="ptrIco"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></span><span id="ptrTxt">اسحب للتحديث</span></div></div>
+<div id="notifBanner" class="notif-banner" role="status" aria-live="polite" onclick="window.malazClickBanner&&window.malazClickBanner()">
+  <div class="nb-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
+  <div class="nb-txt"><b id="nbTitle">إشعار جديد</b><span id="nbBody"></span></div>
+  <button type="button" class="nb-x" onclick="event.stopPropagation();window.malazHideBanner&&window.malazHideBanner()" aria-label="إغلاق">✕</button>
+</div>
+<div id="notifOv" class="notif-ov" onclick="window.malazCloseNotifPanel&&window.malazCloseNotifPanel()"></div>
+<aside id="notifPanel" class="notif-panel" aria-label="الإشعارات">
+  <div class="np-head">
+    <h3>الإشعارات</h3>
+    <div class="np-head-acts">
+      <button type="button" class="btn gray sm" onclick="window.malazMarkAllNotifsRead&&window.malazMarkAllNotifsRead()">قراءة الكل</button>
+      <button type="button" class="np-close" onclick="window.malazCloseNotifPanel&&window.malazCloseNotifPanel()" aria-label="إغلاق">✕</button>
+    </div>
+  </div>
+  <div class="np-tools">
+    <button type="button" class="btn gray sm" id="npOsBtn" onclick="window.malazEnableOsNotifs&&window.malazEnableOsNotifs()">تفعيل إشعارات الجهاز</button>
+    <button type="button" class="btn gray sm" id="npSndBtn" onclick="window.malazToggleNotifSound&&window.malazToggleNotifSound()">الصوت: مفعّل</button>
+  </div>
+  <div id="notifList" class="np-list"><div class="empty">لا توجد إشعارات بعد</div></div>
+</aside>
 <script>document.addEventListener('contextmenu',function(e){var t=e.target;if(t&&t.closest&&t.closest('img,svg.wm,.wmslot,.dbrand,.sp-img,#splash,.brand'))e.preventDefault()},true);
 document.addEventListener('DOMContentLoaded',function(){var src=document.querySelector('#splash .sp-img img');window.WM_SRC=src?src.src:'';if(src)document.querySelectorAll('.brandimg').forEach(function(i){i.src=src.src});var lt=document.querySelector('#splash .sp-logo');if(lt){window.LOGO_SRC=lt.src;document.querySelectorAll('.lotusimg').forEach(function(i){i.src=lt.src})}});</script>
 <div class="ov" id="ov" onclick="closeMenu()"></div>

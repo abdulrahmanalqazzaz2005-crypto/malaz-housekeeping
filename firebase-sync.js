@@ -23,6 +23,9 @@
   };
 
   var FB_CFG_STORAGE_KEY = 'malaz_fb_config_v1';
+  var NOTIF_DOC_ID = 'malaz_notifications_v1';
+  var NOTIF_SEEN_KEY = 'malaz_notif_seen_v1';
+  var NOTIF_SOUND_KEY = 'malaz_notif_sound_v1';
   var BASE = 'https://www.gstatic.com/firebasejs/10.14.1/';
   var COL = (window.MALAZ_FIRESTORE_COLLECTION || 'malaz_housekeeping').trim() || 'malaz_housekeeping';
   var CLIENT_ID = 'fb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
@@ -49,6 +52,13 @@
   var lastUpdatedBy = null;
   var serverHadData = false;
   var pendingLocalImport = null;
+  var prevSnapshots = {};
+  var skipDiffNotif = false;
+  var notifItems = [];
+  var notifLoadedOnce = false;
+  var lastAlertedNotifTs = 0;
+  var bannerTimer = null;
+  var bannerHash = '#rs';
 
   function lget(k) { try { return rawGet.call(ls, k); } catch (e) { return null; } }
   function lset(k, v) { try { rawSet.call(ls, k, v); } catch (e) {} }
@@ -246,6 +256,7 @@
       dirtyKeys.delete(k);
       return;
     }
+    var oldVal = Object.prototype.hasOwnProperty.call(prevSnapshots, k) ? prevSnapshots[k] : null;
     await tmo(
       fs.setDoc(fs.doc(fdb, COL, k), {
         v: v,
@@ -259,9 +270,15 @@
       ldel('mzd:' + k);
       dirtyKeys.delete(k);
     }
+    prevSnapshots[k] = v;
     lastSyncTime = Date.now();
     lastUpdatedBy = currentUser.email || null;
     setBadge(dirtyKeys.size > 0 ? 'pend' : 'ok');
+
+    if (!skipDiffNotif && oldVal !== null && oldVal !== v) {
+      var info = describeChange(k, oldVal, v);
+      if (info) publishNotification(info);
+    }
   }
 
   function schedulePush(k) {
@@ -303,8 +320,11 @@
     try {
       var snap = await tmo(fs.getDocs(fs.collection(fdb, COL)), 12000);
       var remoteMap = {};
+      var notifRemote = null;
       snap.forEach(function (docSnap) {
-        if (KEYS.indexOf(docSnap.id) >= 0) {
+        if (docSnap.id === NOTIF_DOC_ID) {
+          notifRemote = docSnap.data() || {};
+        } else if (KEYS.indexOf(docSnap.id) >= 0) {
           remoteMap[docSnap.id] = docSnap.data() || {};
         }
       });
@@ -320,13 +340,23 @@
         var data = remoteMap[k];
         if (data && typeof data.v === 'string') {
           lset(k, data.v);
+          prevSnapshots[k] = data.v;
           var ts = data.t && typeof data.t.toMillis === 'function' ? data.t.toMillis() : null;
           if (ts && (!lastSyncTime || ts > lastSyncTime)) {
             lastSyncTime = ts;
             lastUpdatedBy = data.by || null;
           }
+        } else if (!Object.prototype.hasOwnProperty.call(prevSnapshots, k)) {
+          prevSnapshots[k] = lget(k) || '';
         }
       });
+
+      if (notifRemote) {
+        handleNotifDoc(notifRemote, !notifLoadedOnce);
+      } else {
+        renderNotifBadge();
+        renderNotifList();
+      }
 
       if (!lastSyncTime) lastSyncTime = Date.now();
       if (window.__appStarted && typeof window.__malazReloadAll === 'function' && !isEditingFormHash()) {
@@ -368,12 +398,17 @@
           snapshot.docChanges().forEach(function (ch) {
             if (ch.type !== 'added' && ch.type !== 'modified') return;
             var k = ch.doc.id;
-            if (KEYS.indexOf(k) < 0) return;
             var data = ch.doc.data() || {};
+            if (k === NOTIF_DOC_ID) {
+              handleNotifDoc(data, false);
+              return;
+            }
+            if (KEYS.indexOf(k) < 0) return;
             if (data.cid === CLIENT_ID) return; // local echo
             if (dirtyKeys.has(k)) return;
             if (typeof data.v === 'string' && lget(k) !== data.v) {
               lset(k, data.v);
+              prevSnapshots[k] = data.v;
               applyRemoteKey(k);
               changed = true;
               var ts = data.t && typeof data.t.toMillis === 'function' ? data.t.toMillis() : Date.now();
@@ -831,13 +866,19 @@
   async function uploadBulkMap(entries) {
     var keys = Object.keys(entries).filter(function (k) { return KEYS.indexOf(k) >= 0; });
     if (keys.length === 0) throw new Error('EMPTY_BACKUP');
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var val = typeof entries[k] === 'string' ? entries[k] : JSON.stringify(entries[k]);
-      lset(k, val);
-      dirtyKeys.add(k);
-      await pushKey(k);
+    skipDiffNotif = true;
+    try {
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var val = typeof entries[k] === 'string' ? entries[k] : JSON.stringify(entries[k]);
+        lset(k, val);
+        dirtyKeys.add(k);
+        await pushKey(k);
+      }
+    } finally {
+      skipDiffNotif = false;
     }
+    publishNotification({ title: 'استعادة / رفع بيانات', body: 'تم رفع ' + keys.length + ' أقسام إلى قاعدة البيانات', hash: '#rs' });
     if (window.__malazReloadAll) window.__malazReloadAll();
   }
 
@@ -982,10 +1023,12 @@
       if (authOv && !authOv.classList.contains('hide')) return true;
       var drawer = document.getElementById('drawer');
       if (drawer && drawer.classList.contains('on')) return true;
+      var np = document.getElementById('notifPanel');
+      if (np && np.classList.contains('on')) return true;
       var cal = document.getElementById('calbox');
       if (cal && cal.classList.contains('on')) return true;
       if (document.querySelector('dialog[open]')) return true;
-      if (target && target.closest && target.closest('.drawer,.ov,.calbox,dialog,#authOverlay,input,textarea,select')) {
+      if (target && target.closest && target.closest('.drawer,.ov,.notif-panel,.notif-ov,.calbox,dialog,#authOverlay,input,textarea,select')) {
         return true;
       }
       return false;
@@ -1113,11 +1156,432 @@
     };
   }
 
+  // ===== Real-time Notifications Engine (Firebase Spark compatible, zero extra rules) =====
+  function getSeenNotifTs() {
+    var v = Number(lget(NOTIF_SEEN_KEY) || 0);
+    return isNaN(v) ? 0 : v;
+  }
+  function setSeenNotifTs(ts) {
+    lset(NOTIF_SEEN_KEY, String(ts || Date.now()));
+  }
+  function isSoundEnabled() {
+    return lget(NOTIF_SOUND_KEY) !== '0';
+  }
+
+  function describeChange(k, oldRaw, newRaw) {
+    if (k === 'malaz_trash_v1') return null; // Deletion already reported from source section
+    if (k === 'malaz_fixed_message_v1') {
+      return { title: 'تحديث رسالة الواتساب', body: 'تم تعديل الرسالة الجاهزة للعملاء', hash: '#cl' };
+    }
+    try {
+      if (k === 'malaz_reservations_v1') {
+        var oR = safeJsonParse(oldRaw, []);
+        var nR = safeJsonParse(newRaw, []);
+        if (!Array.isArray(oR)) oR = [];
+        if (!Array.isArray(nR)) nR = [];
+        var oMap = {}; oR.forEach(function (x) { if (x && x.id) oMap[x.id] = x; });
+        var nMap = {}; nR.forEach(function (x) { if (x && x.id) nMap[x.id] = x; });
+        for (var i = 0; i < nR.length; i++) {
+          var r = nR[i];
+          if (r && r.id && !oMap[r.id]) {
+            var det = [r.name || 'عميل', r.area || '', r.chalet ? ('وحدة ' + r.chalet) : ''].filter(Boolean).join(' · ');
+            return { title: 'تم إضافة حجز جديد', body: det, hash: '#rs' };
+          }
+        }
+        for (var j = 0; j < oR.length; j++) {
+          var or = oR[j];
+          if (or && or.id && !nMap[or.id]) {
+            return { title: 'تم حذف حجز عميل', body: or.name || 'حجز عميل', hash: '#rs' };
+          }
+        }
+        for (var m = 0; m < nR.length; m++) {
+          var nr = nR[m];
+          var prev = nr && oMap[nr.id];
+          if (prev && JSON.stringify(prev) !== JSON.stringify(nr)) {
+            if (Boolean(prev.paid) !== Boolean(nr.paid)) {
+              return { title: nr.paid ? 'تم تأكيد الدفع' : 'تغيير حالة الدفع', body: (nr.name || 'حجز') + (nr.paid ? ' — مدفوع' : ' — غير مدفوع'), hash: '#rs' };
+            }
+            return { title: 'تم تعديل حجز عميل', body: nr.name || 'حجز عميل', hash: '#rs' };
+          }
+        }
+        return { title: 'تحديث الحجوزات', body: 'تم تعديل قائمة حجوزات العملاء', hash: '#rs' };
+      }
+
+      if (k === 'malaz_housekeeping_v1') {
+        var oB = safeJsonParse(oldRaw, { clients: [] });
+        var nB = safeJsonParse(newRaw, { clients: [] });
+        var oC = Array.isArray(oB.clients) ? oB.clients : [];
+        var nC = Array.isArray(nB.clients) ? nB.clients : [];
+        var ocMap = {}; oC.forEach(function (c) { if (c && c.id) ocMap[c.id] = c; });
+        var ncMap = {}; nC.forEach(function (c) { if (c && c.id) ncMap[c.id] = c; });
+        for (var bi = 0; bi < nC.length; bi++) {
+          var c = nC[bi];
+          if (!c || !c.id) continue;
+          if (!ocMap[c.id]) {
+            return { title: 'تم إضافة بروكر جديد', body: c.name || 'بروكر', hash: '#b' };
+          }
+          var oldBks = Array.isArray(ocMap[c.id].bookings) ? ocMap[c.id].bookings : [];
+          var newBks = Array.isArray(c.bookings) ? c.bookings : [];
+          var obMap = {}; oldBks.forEach(function (b) { if (b && b.id) obMap[b.id] = b; });
+          var nbMap = {}; newBks.forEach(function (b) { if (b && b.id) nbMap[b.id] = b; });
+          for (var kb = 0; kb < newBks.length; kb++) {
+            var bk = newBks[kb];
+            if (bk && bk.id && !obMap[bk.id]) {
+              return { title: 'تم إضافة حجز بروكر', body: (c.name || 'بروكر') + ' · ' + [bk.place || '', bk.unit || ''].filter(Boolean).join(' '), hash: '#b' };
+            }
+          }
+          for (var db = 0; db < oldBks.length; db++) {
+            var obk = oldBks[db];
+            if (obk && obk.id && !nbMap[obk.id]) {
+              return { title: 'تم حذف حجز بروكر', body: (c.name || 'بروكر') + (obk.place ? (' · ' + obk.place) : ''), hash: '#b' };
+            }
+          }
+          for (var eb = 0; eb < newBks.length; eb++) {
+            var nbk = newBks[eb];
+            var pbk = nbk && obMap[nbk.id];
+            if (pbk && JSON.stringify(pbk) !== JSON.stringify(nbk)) {
+              if (Boolean(pbk.paid) !== Boolean(nbk.paid)) {
+                return { title: nbk.paid ? 'تم دفع حجز بروكر' : 'تغيير حالة دفع بروكر', body: (c.name || 'بروكر') + (nbk.unit ? (' · وحدة ' + nbk.unit) : ''), hash: '#b' };
+              }
+              return { title: 'تم تعديل حجز بروكر', body: c.name || 'بروكر', hash: '#b' };
+            }
+          }
+        }
+        for (var di = 0; di < oC.length; di++) {
+          if (oC[di] && oC[di].id && !ncMap[oC[di].id]) {
+            return { title: 'تم حذف بروكر', body: oC[di].name || 'بروكر', hash: '#b' };
+          }
+        }
+        return { title: 'تحديث البروكرات', body: 'تم تعديل بيانات البروكرات', hash: '#b' };
+      }
+
+      if (k === 'malaz_clients_v1') {
+        var oCl = safeJsonParse(oldRaw, []);
+        var nCl = safeJsonParse(newRaw, []);
+        if (!Array.isArray(oCl)) oCl = [];
+        if (!Array.isArray(nCl)) nCl = [];
+        if (nCl.length > oCl.length) {
+          var newest = nCl[0] || {};
+          return { title: 'تم إضافة عميل جديد', body: newest.name || 'عميل جديد', hash: '#cl' };
+        }
+        if (nCl.length < oCl.length) {
+          return { title: 'تم حذف عميل', body: 'تم حذف عميل من دليل العملاء', hash: '#cl' };
+        }
+        return { title: 'تم تعديل بيانات عميل', body: 'في دليل العملاء', hash: '#cl' };
+      }
+
+      if (k === 'malaz_workers_v1') {
+        var oW = safeJsonParse(oldRaw, { workers: [], att: {}, adv: [] });
+        var nW = safeJsonParse(newRaw, { workers: [], att: {}, adv: [] });
+        var owL = Array.isArray(oW.workers) ? oW.workers : [];
+        var nwL = Array.isArray(nW.workers) ? nW.workers : [];
+        var oaL = Array.isArray(oW.adv) ? oW.adv : [];
+        var naL = Array.isArray(nW.adv) ? nW.adv : [];
+        if (nwL.length > owL.length) {
+          var lastW = nwL[nwL.length - 1] || {};
+          return { title: 'تم إضافة عامل جديد', body: lastW.name || 'عامل جديد', hash: '#w' };
+        }
+        if (naL.length > oaL.length) {
+          var lastA = naL[naL.length - 1] || {};
+          var wObj = nwL.find(function (w) { return w && w.id === lastA.wid; });
+          return { title: 'تم تسجيل سلفة لعامل', body: (wObj ? wObj.name + ' · ' : '') + (lastA.amount || '') + ' ج', hash: '#w' };
+        }
+        if (JSON.stringify(oW.att || {}) !== JSON.stringify(nW.att || {})) {
+          return { title: 'تحديث حضور العمال', body: 'تم تسجيل أو تعديل حضور العمال', hash: '#w' };
+        }
+        return { title: 'تحديث العمال والمرتبات', body: 'تم تعديل بيانات العمال', hash: '#w' };
+      }
+
+      if (k === 'malaz_notes_v1') {
+        var oN = safeJsonParse(oldRaw, []);
+        var nN = safeJsonParse(newRaw, []);
+        if (!Array.isArray(oN)) oN = [];
+        if (!Array.isArray(nN)) nN = [];
+        if (nN.length > oN.length) {
+          var nn = nN[0] || {};
+          return { title: 'تم إضافة ملاحظة جديدة', body: nn.title || String(nn.text || '').slice(0, 60) || 'ملاحظة', hash: '#nt' };
+        }
+        if (nN.length < oN.length) {
+          return { title: 'تم حذف ملاحظة', body: 'من قسم الملاحظات', hash: '#nt' };
+        }
+        return { title: 'تم تعديل ملاحظة', body: 'في قسم الملاحظات', hash: '#nt' };
+      }
+    } catch (e) {}
+    return { title: 'تحديث جديد', body: KEY_LABELS[k] || 'تم تعديل بيانات في التطبيق', hash: '#rs' };
+  }
+
+  async function publishNotification(info) {
+    if (!fdb || !fs || !currentUser || !info) return;
+    try {
+      var ref = fs.doc(fdb, COL, NOTIF_DOC_ID);
+      var existing = notifItems.slice(0, 49);
+      try {
+        var snap = await tmo(fs.getDoc(ref), 6000);
+        if (snap.exists() && Array.isArray(snap.data().items)) {
+          existing = snap.data().items.slice(0, 49);
+        }
+      } catch (e) {}
+      var entry = {
+        id: 'n_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        title: String(info.title || 'تحديث جديد'),
+        body: String(info.body || ''),
+        hash: String(info.hash || '#rs'),
+        by: currentUser.email || '',
+        cid: CLIENT_ID,
+        ts: Date.now(),
+      };
+      var merged = [entry].concat(existing.filter(function (x) { return x && x.id !== entry.id; })).slice(0, 50);
+      await tmo(fs.setDoc(ref, { items: merged, t: fs.serverTimestamp() }), 8000);
+      notifItems = merged;
+      if (entry.ts > lastAlertedNotifTs) lastAlertedNotifTs = entry.ts;
+      renderNotifBadge();
+      renderNotifList();
+    } catch (e) {
+      console.warn('publishNotification failed:', e);
+    }
+  }
+
+  function playChime() {
+    if (!isSoundEnabled()) return;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      var ctx = new AC();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(784, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1046, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.36);
+    } catch (e) {}
+    try {
+      if (navigator.vibrate) navigator.vibrate([90, 45, 90]);
+    } catch (e) {}
+  }
+
+  function showInAppBanner(item) {
+    var b = document.getElementById('notifBanner');
+    if (!b || !item) return;
+    var t = document.getElementById('nbTitle');
+    var m = document.getElementById('nbBody');
+    if (t) t.textContent = item.title || 'تحديث جديد';
+    if (m) m.textContent = (item.body || '') + (item.by ? ' — ' + item.by.split('@')[0] : '');
+    bannerHash = item.hash || '#rs';
+    b.classList.add('show');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () {
+      b.classList.remove('show');
+    }, 5200);
+  }
+
+  function showOsNotification(item) {
+    if (!item) return;
+    var title = item.title || 'ملاذ — تحديث جديد';
+    var body = item.body || 'تم إضافة أو تعديل بيانات على التطبيق';
+    var hash = item.hash || '#rs';
+    // Native Android notification inside APK
+    if (window.MalazNative && window.MalazNative.showNotification) {
+      try {
+        window.MalazNative.showNotification(title, body, hash);
+        return;
+      } catch (e) {}
+    }
+    // Web Notification API / Service Worker
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (reg && reg.showNotification) {
+            reg.showNotification(title, {
+              body: body,
+              icon: './assets/logo.webp',
+              badge: './assets/logo.webp',
+              dir: 'rtl',
+              lang: 'ar',
+              tag: item.id || 'malaz-update',
+              data: { hash: hash },
+            }).catch(function () {});
+          }
+        }).catch(function () {
+          try { new Notification(title, { body: body, icon: './assets/logo.webp', dir: 'rtl' }); } catch (e) {}
+        });
+      } else {
+        try { new Notification(title, { body: body, icon: './assets/logo.webp', dir: 'rtl' }); } catch (e) {}
+      }
+    }
+  }
+
+  function handleNotifDoc(data, isInitial) {
+    var list = data && Array.isArray(data.items) ? data.items : [];
+    notifItems = list.slice(0, 50);
+
+    var newestTs = notifItems.length ? Number(notifItems[0].ts || 0) : 0;
+    if (!notifLoadedOnce || isInitial) {
+      notifLoadedOnce = true;
+      lastAlertedNotifTs = newestTs;
+      if (!lget(NOTIF_SEEN_KEY) && newestTs) {
+        setSeenNotifTs(newestTs);
+      }
+      renderNotifBadge();
+      renderNotifList();
+      return;
+    }
+
+    var fresh = notifItems.filter(function (item) {
+      return item && item.cid !== CLIENT_ID && Number(item.ts || 0) > lastAlertedNotifTs;
+    });
+    if (newestTs > lastAlertedNotifTs) lastAlertedNotifTs = newestTs;
+
+    if (fresh.length > 0) {
+      var top = fresh[0];
+      showInAppBanner(top);
+      playChime();
+      showOsNotification(top);
+    }
+    renderNotifBadge();
+    renderNotifList();
+  }
+
+  function getUnreadCount() {
+    var seen = getSeenNotifTs();
+    return notifItems.filter(function (n) {
+      return n && n.cid !== CLIENT_ID && Number(n.ts || 0) > seen;
+    }).length;
+  }
+
+  function renderNotifBadge() {
+    var btn = document.getElementById('notifBtn');
+    var badge = document.getElementById('notifBadge');
+    if (!btn || !badge) return;
+    var count = getUnreadCount();
+    if (count > 0) {
+      btn.classList.add('has-unread');
+      badge.classList.remove('hide');
+      badge.textContent = count > 9 ? '9+' : String(count);
+    } else {
+      btn.classList.remove('has-unread');
+      badge.classList.add('hide');
+    }
+  }
+
+  function renderNotifList() {
+    var el = document.getElementById('notifList');
+    if (!el) return;
+    var seen = getSeenNotifTs();
+    if (!notifItems.length) {
+      el.innerHTML = '<div class="empty">لا توجد إشعارات بعد.<br>أي إضافة أو تعديل من أي جهاز هيظهر هنا فوراً.</div>';
+      return;
+    }
+    el.innerHTML = notifItems.map(function (n) {
+      var unread = n.cid !== CLIENT_ID && Number(n.ts || 0) > seen;
+      var byLabel = n.by ? esc(n.by.split('@')[0]) : '';
+      return '<div class="ni' + (unread ? ' unread' : '') + '" onclick="window.malazOpenNotifItem(\'' + esc(n.hash || '#rs') + '\')">' +
+        '<b>' + esc(n.title || 'تحديث جديد') + '</b>' +
+        (n.body ? '<div class="ni-body">' + esc(n.body) + '</div>' : '') +
+        '<div class="ni-meta"><span>' + fmtDateTime(n.ts) + '</span>' +
+        (byLabel ? '<span class="ni-by">' + byLabel + (n.cid === CLIENT_ID ? ' (أنت)' : '') + '</span>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+
+  function updateNotifToolBtns() {
+    var snd = document.getElementById('npSndBtn');
+    if (snd) snd.textContent = isSoundEnabled() ? 'الصوت: مفعّل' : 'الصوت: مكتوم';
+    var osb = document.getElementById('npOsBtn');
+    if (!osb) return;
+    if (window.MalazNative && window.MalazNative.requestNotifPermission) {
+      osb.textContent = 'تفعيل إشعارات الموبايل';
+    } else if (typeof Notification === 'undefined') {
+      osb.style.display = 'none';
+    } else if (Notification.permission === 'granted') {
+      osb.textContent = 'إشعارات الجهاز: مفعّلة ✓';
+    } else if (Notification.permission === 'denied') {
+      osb.textContent = 'إشعارات الجهاز: محظورة';
+    } else {
+      osb.textContent = 'تفعيل إشعارات الجهاز';
+    }
+  }
+
+  window.malazOpenNotifPanel = function () {
+    var ov = document.getElementById('notifOv');
+    var p = document.getElementById('notifPanel');
+    if (ov) ov.classList.add('on');
+    if (p) p.classList.add('on');
+    updateNotifToolBtns();
+    renderNotifList();
+  };
+
+  window.malazCloseNotifPanel = function () {
+    var ov = document.getElementById('notifOv');
+    var p = document.getElementById('notifPanel');
+    if (ov) ov.classList.remove('on');
+    if (p) p.classList.remove('on');
+  };
+
+  window.malazMarkAllNotifsRead = function () {
+    var topTs = notifItems.length ? Number(notifItems[0].ts || Date.now()) : Date.now();
+    setSeenNotifTs(Math.max(topTs, Date.now()));
+    renderNotifBadge();
+    renderNotifList();
+    toast('تم تحديد الكل كمقروء');
+  };
+
+  window.malazToggleNotifSound = function () {
+    lset(NOTIF_SOUND_KEY, isSoundEnabled() ? '0' : '1');
+    updateNotifToolBtns();
+    if (isSoundEnabled()) playChime();
+  };
+
+  window.malazEnableOsNotifs = function () {
+    if (window.MalazNative && window.MalazNative.requestNotifPermission) {
+      window.MalazNative.requestNotifPermission();
+      toast('تم طلب إذن الإشعارات للموبايل');
+      return;
+    }
+    if (typeof Notification === 'undefined') return;
+    Notification.requestPermission().then(function (perm) {
+      updateNotifToolBtns();
+      toast(perm === 'granted' ? 'تم تفعيل إشعارات الجهاز بنجاح' : 'لم يتم السماح بالإشعارات');
+    }).catch(function () {});
+  };
+
+  window.malazHideBanner = function () {
+    var b = document.getElementById('notifBanner');
+    if (b) b.classList.remove('show');
+    clearTimeout(bannerTimer);
+  };
+
+  window.malazClickBanner = function () {
+    window.malazHideBanner();
+    window.malazOpenNotifItem(bannerHash || '#rs');
+  };
+
+  window.malazOpenNotifItem = function (targetHash) {
+    window.malazCloseNotifPanel();
+    var topTs = notifItems.length ? Number(notifItems[0].ts || Date.now()) : Date.now();
+    if (topTs > getSeenNotifTs()) setSeenNotifTs(topTs);
+    renderNotifBadge();
+    var h = targetHash && targetHash.charAt(0) === '#' ? targetHash : '#' + (targetHash || 'rs');
+    if (location.hash !== h) location.hash = h.slice(1);
+    else if (typeof window.route === 'function') window.route();
+  };
+
   function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
+      navigator.serviceWorker.addEventListener('message', function (ev) {
+        if (ev.data && ev.data.type === 'malaz-open-hash' && ev.data.hash) {
+          window.malazOpenNotifItem(ev.data.hash);
+        }
+      });
     }
     initPullToRefresh();
+    renderNotifBadge();
+    updateNotifToolBtns();
     activeConfig = resolveConfig();
     if (!activeConfig) {
       setBadge('local');
