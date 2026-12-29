@@ -642,6 +642,36 @@
     setTimeout(function () { try { emailEl.focus(); } catch (e) {} }, 120);
   }
 
+  async function syncNativeNotifConfig(user) {
+    if (!window.MalazNative || !window.MalazNative.configureNotifications || !user || !activeConfig) return;
+    try {
+      var idToken = '';
+      if (typeof user.getIdToken === 'function') {
+        idToken = await user.getIdToken(false).catch(function () { return ''; });
+      }
+      window.MalazNative.configureNotifications(
+        activeConfig.projectId || '',
+        activeConfig.apiKey || '',
+        COL,
+        NOTIF_DOC_ID,
+        user.refreshToken || '',
+        idToken || '',
+        CLIENT_ID,
+        lastAlertedNotifTs || 0
+      );
+      if (window.MalazNative.isOsNotifAllowed && !window.MalazNative.isOsNotifAllowed()) {
+        if (!lget('malaz_asked_notif_v1')) {
+          lset('malaz_asked_notif_v1', '1');
+          setTimeout(function () {
+            if (window.MalazNative && window.MalazNative.requestNotifPermission) {
+              window.MalazNative.requestNotifPermission();
+            }
+          }, 900);
+        }
+      }
+    } catch (e) {}
+  }
+
   async function onAuthSuccess(user) {
     currentUser = user;
     hideOverlay();
@@ -653,6 +683,7 @@
     if (window.__malazReloadAll) window.__malazReloadAll();
     flushDirty();
     connectRealtime();
+    syncNativeNotifConfig(user);
     if (location.hash === '#acc') window.renderAccount();
   }
 
@@ -823,6 +854,11 @@
     if (!confirm('هل تريد تسجيل الخروج من الجهاز ده؟')) return;
     await flushDirty();
     disconnectRealtime();
+    try {
+      if (window.MalazNative && window.MalazNative.clearNotificationsConfig) {
+        window.MalazNative.clearNotificationsConfig();
+      }
+    } catch (e) {}
     try { await A.signOut(auth); } catch (e) {}
     ready = false;
     currentUser = null;
@@ -1420,6 +1456,9 @@
     notifItems = list.slice(0, 50);
 
     var newestTs = notifItems.length ? Number(notifItems[0].ts || 0) : 0;
+    if (newestTs && window.MalazNative && window.MalazNative.setLastNotifTs) {
+      try { window.MalazNative.setLastNotifTs(newestTs); } catch (e) {}
+    }
     if (!notifLoadedOnce || isInitial) {
       notifLoadedOnce = true;
       lastAlertedNotifTs = newestTs;
@@ -1491,9 +1530,20 @@
   function updateNotifToolBtns() {
     var snd = document.getElementById('npSndBtn');
     if (snd) snd.textContent = isSoundEnabled() ? 'الصوت: مفعّل' : 'الصوت: مكتوم';
+    var bgBtn = document.getElementById('npBgBtn');
+    if (bgBtn) {
+      if (window.MalazNative && window.MalazNative.isBgNotifsEnabled) {
+        bgBtn.style.display = '';
+        bgBtn.textContent = window.MalazNative.isBgNotifsEnabled() ? 'في الخلفية: مفعّل ✓' : 'في الخلفية: متوقف';
+      } else {
+        bgBtn.style.display = 'none';
+      }
+    }
     var osb = document.getElementById('npOsBtn');
     if (!osb) return;
-    if (window.MalazNative && window.MalazNative.requestNotifPermission) {
+    if (window.MalazNative && window.MalazNative.isOsNotifAllowed) {
+      osb.textContent = window.MalazNative.isOsNotifAllowed() ? 'إشعارات الموبايل: مفعّلة ✓' : 'تفعيل إشعارات الموبايل';
+    } else if (window.MalazNative && window.MalazNative.requestNotifPermission) {
       osb.textContent = 'تفعيل إشعارات الموبايل';
     } else if (typeof Notification === 'undefined') {
       osb.style.display = 'none';
@@ -1505,6 +1555,36 @@
       osb.textContent = 'تفعيل إشعارات الجهاز';
     }
   }
+  window.malazRefreshNotifBtns = updateNotifToolBtns;
+
+  window.malazToggleBgNotifs = function () {
+    if (!window.MalazNative || !window.MalazNative.setBgNotifsEnabled) return;
+    var next = !window.MalazNative.isBgNotifsEnabled();
+    window.MalazNative.setBgNotifsEnabled(next);
+    updateNotifToolBtns();
+    toast(next ? 'تم تفعيل إشعارات الموبايل في الخلفية' : 'تم إيقاف إشعارات الخلفية');
+  };
+
+  window.malazSendTestNotif = function () {
+    if (window.MalazNative && window.MalazNative.sendTestNotification) {
+      window.MalazNative.sendTestNotification();
+      toast('تم إرسال إشعار تجريبي — اسحب شريط الموبايل من فوق');
+      return;
+    }
+    var testItem = {
+      id: 'test_' + Date.now(),
+      title: 'ملاذ — إشعار تجريبي',
+      body: 'تمام! الإشعارات شغّالة على الجهاز ده.',
+      hash: '#rs',
+    };
+    showInAppBanner(testItem);
+    playChime();
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      showOsNotification(testItem);
+    } else if (typeof Notification !== 'undefined') {
+      window.malazEnableOsNotifs();
+    }
+  };
 
   window.malazOpenNotifPanel = function () {
     var ov = document.getElementById('notifOv');

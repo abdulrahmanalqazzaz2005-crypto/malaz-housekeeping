@@ -260,8 +260,10 @@ document.addEventListener('touchend',end,{passive:true});document.addEventListen
     </div>
   </div>
   <div class="np-tools">
-    <button type="button" class="btn gray sm" id="npOsBtn" onclick="window.malazEnableOsNotifs&&window.malazEnableOsNotifs()">تفعيل إشعارات الجهاز</button>
+    <button type="button" class="btn gray sm" id="npOsBtn" onclick="window.malazEnableOsNotifs&&window.malazEnableOsNotifs()">تفعيل إشعارات الموبايل</button>
+    <button type="button" class="btn gray sm" id="npBgBtn" style="display:none" onclick="window.malazToggleBgNotifs&&window.malazToggleBgNotifs()">في الخلفية: مفعّل</button>
     <button type="button" class="btn gray sm" id="npSndBtn" onclick="window.malazToggleNotifSound&&window.malazToggleNotifSound()">الصوت: مفعّل</button>
+    <button type="button" class="btn sm" id="npTestBtn" onclick="window.malazSendTestNotif&&window.malazSendTestNotif()">إشعار تجريبي</button>
   </div>
   <div id="notifList" class="np-list"><div class="empty">لا توجد إشعارات بعد</div></div>
 </aside>
