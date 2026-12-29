@@ -1,0 +1,21 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // السماح بالقراءة والكتابة فقط للمستخدمين المسجّل دخولهم في Firebase Auth
+    // الأفضل: أضف إيميلاتك وإيميلات الفريق يدوياً من Authentication -> Users
+    match /malaz_housekeeping/{docId} {
+      allow read, write: if request.auth != null;
+
+      // لتقييد الوصول لإيميلات محددة بالضبط، استبدل السطر اللي فوق بده:
+      // allow read, write: if request.auth != null && request.auth.token.email in [
+      //   'your-email@gmail.com',
+      //   'staff@gmail.com'
+      // ];
+    }
+
+    // رفض أي مسار آخر
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

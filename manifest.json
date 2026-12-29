@@ -1,0 +1,20 @@
+{
+  "name": "ملاذ | حجوزات الهاوس كيب",
+  "short_name": "ملاذ",
+  "description": "نظام إدارة حجوزات الهاوس كيب والعملاء والبروكرات والعمال مع مزامنة Firebase فورية بين الأجهزة",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf8f3",
+  "theme_color": "#C9A050",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "./assets/logo.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ]
+}

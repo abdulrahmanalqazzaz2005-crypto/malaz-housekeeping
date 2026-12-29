@@ -1,0 +1,6 @@
+.DS_Store
+*.log
+*.jks
+*.keystore
+.env
+node_modules/
