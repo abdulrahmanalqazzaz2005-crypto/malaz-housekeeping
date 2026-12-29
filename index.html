@@ -650,6 +650,7 @@ function pdfDoc(title,body){
 </body></html>`;
 }
 function pdfOpen(html){
+  if(window.MalazNative&&window.MalazNative.printHtml){window.MalazNative.printHtml('Malaz PDF',html);return}
   const w=window.open('','_blank');
   if(!w){alert('اسمح بفتح النوافذ المنبثقة ثم اضغط PDF مرة أخرى');return}
   w.document.write(html);w.document.close();
@@ -975,7 +976,12 @@ async function rsMakePdf(name,body){
     return pdf.output('blob');
   }finally{fr.remove()}
 }
+function rsBlobToB64(blob){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result||'').split(',')[1]||'');r.onerror=no;r.readAsDataURL(blob)})}
 function rsDownload(blob,fname){
+  if(window.MalazNative&&window.MalazNative.saveBase64File){
+    rsBlobToB64(blob).then(b64=>window.MalazNative.saveBase64File(fname,blob.type||'application/pdf',b64)).catch(()=>gToast('تعذر حفظ الملف'));
+    return;
+  }
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
@@ -1000,6 +1006,10 @@ async function rsSendDoc(x,btn){
   catch(e){console.warn('text pdf failed',e);
     try{blob=await rsMakePdf(x.name,x.body)}
     catch(e2){reset();gToast('تعذّر تجهيز الملف — هنفتحه للطباعة/حفظ PDF');pdfOpen(pdfDoc(esc(x.name)+' - حجز',x.body));return}}
+  if(window.MalazNative&&window.MalazNative.shareBase64File){
+    try{const b64=await rsBlobToB64(blob);window.MalazNative.shareBase64File(fname,'application/pdf',b64,text);reset();return}
+    catch(e){console.warn('native share failed',e);reset();fallback(blob);return}
+  }
   const file=new File([blob],fname,{type:'application/pdf'});
   if(!(navigator.canShare&&navigator.canShare({files:[file]}))){reset();fallback(blob);return}
   try{await navigator.share({files:[file],title:fname,text});reset();return}

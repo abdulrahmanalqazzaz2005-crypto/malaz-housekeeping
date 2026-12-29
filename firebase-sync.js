@@ -808,11 +808,19 @@
     };
     var d = new Date();
     var stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    var blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' });
+    var fname = 'malaz-backup-' + stamp + '.json';
+    var jsonStr = JSON.stringify(backup, null, 2);
+    if (window.MalazNative && window.MalazNative.saveBase64File) {
+      var b64 = btoa(unescape(encodeURIComponent(jsonStr)));
+      window.MalazNative.saveBase64File(fname, 'application/json', b64);
+      toast('تم حفظ النسخة الاحتياطية في التنزيلات');
+      return;
+    }
+    var blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
-    a.download = 'malaz-backup-' + stamp + '.json';
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     a.remove();
